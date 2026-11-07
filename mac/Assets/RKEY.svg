@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="base" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#263F63"/>
+      <stop offset="1" stop-color="#0C1528"/>
+    </linearGradient>
+    <linearGradient id="face" x1="0" y1="0" x2="1" y2="1" gradientUnits="objectBoundingBox">
+      <stop stop-color="#264C6E"/>
+      <stop offset="1" stop-color="#172A49"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="1" x2="1" y2="0" gradientUnits="objectBoundingBox">
+      <stop stop-color="#3DDBC1"/>
+      <stop offset="1" stop-color="#A6FFE0"/>
+    </linearGradient>
+  </defs>
+  <rect x="86" y="108" width="852" height="852" rx="215" fill="#101B30" opacity=".22"/>
+  <rect x="88" y="84" width="848" height="848" rx="210" fill="url(#base)"/>
+  <rect x="91" y="87" width="842" height="842" rx="207" fill="none" stroke="#7195AF" stroke-opacity=".55" stroke-width="5"/>
+  <rect x="195" y="222" width="634" height="630" rx="153" fill="#0B1529"/>
+  <rect x="195" y="183" width="634" height="630" rx="153" fill="url(#face)" stroke="#597F9E" stroke-width="6"/>
+  <path d="M345 706V354h175c97 0 156 52 156 132 0 58-31 101-84 122l96 98H570l-88-89h-45v89zm92-168h80c43 0 67-17 67-51s-24-51-67-51h-80z"
+        fill="#F0FAFF" fill-rule="evenodd"/>
+  <path d="M542 308l77-78a26 26 0 0 1 37 0l4 4a26 26 0 0 1 0 37l-44 44a32 32 0 0 1-23 9h-46a9 9 0 0 1-5-16z"
+        fill="url(#accent)"/>
+</svg>
