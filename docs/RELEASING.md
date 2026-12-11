@@ -14,7 +14,7 @@ xcrun vtool -show-build RKEY.app/Contents/MacOS/RKEY
 plutil -p RKEY.app/Contents/Info.plist
 ```
 
-Bản thử **0.4.0** đang có là **arm64**, với macOS tối thiểu **26.0** trong cả file chạy và Info.plist. Nếu muốn hỗ trợ macOS cũ hơn, đặt deployment target rõ ràng cho bản build, kiểm tra lại `minos` và chạy thử trên phiên bản thấp nhất dự định hỗ trợ. Chỉ ghi hỗ trợ Intel hoặc Universal sau khi có bản build và thử nghiệm tương ứng.
+Bản thử **0.4.7** đang có là **arm64**, với macOS tối thiểu **26.0** trong cả file chạy và Info.plist. Nếu muốn hỗ trợ macOS cũ hơn, đặt deployment target rõ ràng cho bản build, kiểm tra lại `minos` và chạy thử trên phiên bản thấp nhất dự định hỗ trợ. Chỉ ghi hỗ trợ Intel hoặc Universal sau khi có bản build và thử nghiệm tương ứng.
 
 - [ ] Trên tài khoản thử mới, kiểm tra cài vào Applications, cấp quyền Trợ năng, mở/thoát ứng dụng và cập nhật đè từ bản ký trước đó.
 - [ ] Gõ Telex, Simple Telex và VNI trong TextEdit, trình duyệt và một ô chat thực tế. Kiểm tra `vaf → và`, `va2 → và`, dấu câu, Backspace, NFC/NFD và trường mật khẩu dùng Secure Input.
@@ -81,11 +81,11 @@ Tải thử chính file **.pkg** cuối cùng và mở bằng Finder trên một
 
 ## 3. Tạo bản phát hành
 
-1. Tạo tag tương ứng với commit đã build và mở GitHub Release dạng bản nháp. Ví dụ tag `v0.4.0` cho phiên bản 0.4.0.
+1. Tạo tag tương ứng với commit đã build và mở GitHub Release dạng bản nháp. Ví dụ tag `v0.4.7` cho phiên bản 0.4.7.
 2. Đính kèm gói .pkg và tệp `.sha256`. Dùng [mẫu ghi chú phát hành](RELEASE-NOTES.md), đối chiếu lại phiên bản, kiến trúc và macOS tối thiểu rồi bổ sung thay đổi thực tế của bản đó.
 3. Thêm URL của Releases và nơi nhận lỗi vào README khi đã có địa chỉ thật. Kiểm tra liên kết, tải lại gói .pkg và xác minh checksum trước khi công bố.
 
-Bản `RKEY-0.4.0-arm64-test.pkg` trong thư mục dự án là gói thử chưa ký. Dùng gói .pkg đã ký và notarize ở bước 2 cho bản tải công khai.
+Bản `RKEY-0.4.7-arm64-test.pkg` trong thư mục dự án là gói thử chưa ký. Dùng gói .pkg đã ký và notarize ở bước 2 cho bản tải công khai.
 
 ## Tài liệu tham khảo
 

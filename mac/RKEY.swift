@@ -186,7 +186,12 @@ final class Keyboard: ObservableObject {
         }
         _ = shortcut.update(event.flags, modifierChanged: false, preset: switchShortcut)
 
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // The menu-bar app's settings window can receive keys before
+        // NSWorkspace reports RKEY as the frontmost application.
+        let frontmostApplication = NSApp.isActive && configurationWindow?.isKeyWindow == true
+            ? NSRunningApplication.current
+            : NSWorkspace.shared.frontmostApplication
+        let pid = frontmostApplication?.processIdentifier
         if pid != currentPID {
             resetComposition()
             currentPID = pid
@@ -209,6 +214,7 @@ final class Keyboard: ObservableObject {
             return true
         }
 
+        let trackedWord = String(rendered.suffix(telex_word_length(engine)))
         var deleted = 0
         var byteCount = 0
         guard let bytes = telex_feed(engine, key, &deleted, &byteCount) else {
@@ -225,7 +231,7 @@ final class Keyboard: ObservableObject {
         if deleted == 0 && suffix.utf8.elementsEqual([key]) { return true }
 
         if deleted > 0, let field = currentField {
-            switch replaceSelection(in: field, oldSuffix: oldSuffix, with: suffix) {
+            switch replaceAutocompletion(in: field, trackedWord: trackedWord, oldSuffix: oldSuffix, with: suffix) {
             case .replaced: return false
             case .stale:
                 resetComposition()
@@ -234,7 +240,24 @@ final class Keyboard: ObservableObject {
             }
         }
 
-        guard let events = replacementEvents(deleted: deleted, suffix: suffix, original: event) else {
+        // Terminal emulators may interpret Shift–Left as a shell escape
+        // sequence. Keep their guarded AX route and pass through otherwise.
+        let bundleIdentifier = frontmostApplication?.bundleIdentifier
+        let backspace = bundleIdentifier == "com.stablyai.orca"
+        if bundleIdentifier == "com.apple.Terminal" || bundleIdentifier == "com.googlecode.iterm2" {
+            if deleted > 0, let field = currentField,
+               replaceSelection(in: field, trackedWord: trackedWord, oldSuffix: oldSuffix, with: suffix) == .replaced {
+                return false
+            }
+            resetComposition()
+            return true
+        }
+
+        // Keep selection and insertion in the keyboard event stream. AX text
+        // writes can report success without changing a web editor, and AX
+        // reads can lag behind already queued physical keys even in AppKit.
+        guard let events = ReplacementEvents.make(deleted: deleted, suffix: suffix, original: event,
+                                                  tag: generatedTag, backspace: backspace) else {
             resetComposition()
             return true
         }
@@ -274,17 +297,61 @@ final class Keyboard: ObservableObject {
         return true
     }
 
+    private func replaceAutocompletion(in field: AXUIElement, trackedWord: String,
+                                       oldSuffix: String, with suffix: String) -> SelectionResult {
+        let rangeName = kAXSelectedTextRangeAttribute as CFString
+        let valueName = kAXValueAttribute as CFString
+        var selected: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, rangeName, &selected) == .success,
+              let selected, CFGetTypeID(selected) == AXValueGetTypeID() else { return .unsupported }
+        var range = CFRange()
+        guard AXValueGetValue(unsafeBitCast(selected, to: AXValue.self), .cfRange, &range),
+              range.location >= 0, range.length > 0, isNativeTextField(field) else { return .unsupported }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(field, valueName, &value) == .success,
+              let value = value as? String,
+              let replacement = WordContext.replacingAutocompletion(
+                value: value, selection: NSRange(location: range.location, length: range.length),
+                tracked: trackedWord, oldSuffix: oldSuffix, replacement: suffix
+              ) else { return .stale }
+        var writableValue = DarwinBoolean(false)
+        var writableRange = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(field, valueName, &writableValue) == .success, writableValue.boolValue,
+              AXUIElementIsAttributeSettable(field, rangeName, &writableRange) == .success, writableRange.boolValue
+        else { return .stale }
+        var caret = CFRange(location: replacement.utf16.count, length: 0)
+        guard let selection = AXValueCreate(.cfRange, &caret) else { return .stale }
+        if AXUIElementSetAttributeValue(field, valueName, replacement as CFString) == .success,
+           AXUIElementSetAttributeValue(field, rangeName, selection) == .success {
+            return .replaced
+        }
+        AXUIElementSetAttributeValue(field, valueName, value as CFString)
+        AXUIElementSetAttributeValue(field, rangeName, selected)
+        return .stale
+    }
+
+    private func isNativeTextField(_ field: AXUIElement) -> Bool {
+        var element = field
+        for depth in 0..<16 {
+            var role: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &role) == .success,
+                  let role = role as? String else { return false }
+            if depth == 0 && role != (kAXTextFieldRole as String) && role != (kAXTextAreaRole as String) { return false }
+            if role == "AXWebArea" { return false }
+            if role == (kAXWindowRole as String) || role == (kAXApplicationRole as String) { return true }
+            var parent: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, kAXParentAttribute as CFString, &parent) == .success,
+                  let parent, CFGetTypeID(parent) == AXUIElementGetTypeID() else { return false }
+            element = unsafeBitCast(parent, to: AXUIElement.self)
+        }
+        return false
+    }
+
     private enum SelectionResult { case replaced, stale, unsupported }
 
-    private func replaceSelection(in field: AXUIElement, oldSuffix: String, with suffix: String) -> SelectionResult {
+    private func replaceSelection(in field: AXUIElement, trackedWord: String, oldSuffix: String, with suffix: String) -> SelectionResult {
         let rangeName = kAXSelectedTextRangeAttribute as CFString
         let textName = kAXSelectedTextAttribute as CFString
-        var writableRange = DarwinBoolean(false)
-        var writableText = DarwinBoolean(false)
-        guard AXUIElementIsAttributeSettable(field, rangeName, &writableRange) == .success, writableRange.boolValue,
-              AXUIElementIsAttributeSettable(field, textName, &writableText) == .success, writableText.boolValue
-        else { return .unsupported }
-
         var selection: CFTypeRef?
         guard AXUIElementCopyAttributeValue(field, rangeName, &selection) == .success,
               let selection, CFGetTypeID(selection) == AXValueGetTypeID()
@@ -292,6 +359,17 @@ final class Keyboard: ObservableObject {
         let previous = unsafeBitCast(selection, to: AXValue.self)
         var caret = CFRange()
         guard AXValueGetValue(previous, .cfRange, &caret), caret.length == 0 else { return .stale }
+
+        // A focus change, backspace or timeout can leave us tracking only
+        // the end of a word. Check the start before applying any edit.
+        if let context = wordContext(in: field, before: caret.location, trackedWord: trackedWord),
+           !context { return .stale }
+
+        var writableRange = DarwinBoolean(false)
+        var writableText = DarwinBoolean(false)
+        guard AXUIElementIsAttributeSettable(field, rangeName, &writableRange) == .success, writableRange.boolValue,
+              AXUIElementIsAttributeSettable(field, textName, &writableText) == .success, writableText.boolValue
+        else { return .unsupported }
 
         // Some editors normalize inserted text before exposing its UTF-16 range.
         let actualLengths = [oldSuffix.utf16.count,
@@ -321,35 +399,28 @@ final class Keyboard: ObservableObject {
         return .stale
     }
 
-    private func replacementEvents(deleted: Int, suffix: String, original: CGEvent) -> [CGEvent]? {
-        var events: [CGEvent] = []
-        for _ in 0..<deleted {
-            // Select the suffix before replacing it. If a client rejects
-            // Unicode key events, this step alone does not delete text.
-            for down in [true, false] {
-                guard let event = CGEvent(keyboardEventSource: nil, virtualKey: 123, keyDown: down) else { return nil }
-                event.flags = .maskShift
-                event.setIntegerValueField(.eventSourceUserData, value: generatedTag)
-                events.append(event)
+    private func wordContext(in field: AXUIElement, before caret: Int, trackedWord: String) -> Bool? {
+        let spellings = [trackedWord, trackedWord.precomposedStringWithCanonicalMapping,
+                         trackedWord.decomposedStringWithCanonicalMapping]
+        var couldRead = false
+        for length in Set(spellings.map { $0.utf16.count }) where caret >= length {
+            let wordStart = caret - length
+            // Two UTF-16 units cover a surrogate pair. Only the last
+            // character before the word is needed to check its boundary.
+            let contextStart = max(0, wordStart - 2)
+            var range = CFRange(location: contextStart, length: caret - contextStart)
+            guard let value = AXValueCreate(.cfRange, &range) else { continue }
+            var text: CFTypeRef?
+            guard AXUIElementCopyParameterizedAttributeValue(
+                field, kAXStringForRangeParameterizedAttribute as CFString, value, &text
+            ) == .success, let existing = text as? String else { continue }
+            couldRead = true
+            if WordContext.canReplace(tracked: trackedWord, editorText: existing,
+                                      startsAtDocumentBoundary: wordStart == 0) {
+                return true
             }
         }
-        if suffix.isEmpty && deleted > 0 {
-            guard let backspace = CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: true),
-                  let release = CGEvent(keyboardEventSource: nil, virtualKey: 51, keyDown: false)
-            else { return nil }
-            for event in [backspace, release] {
-                event.setIntegerValueField(.eventSourceUserData, value: generatedTag)
-                events.append(event)
-            }
-        } else if !suffix.isEmpty {
-            // Keep the physical key identity for clients that drop virtual key 0.
-            guard let insertion = original.copy() else { return nil }
-            let unicode = Array(suffix.utf16)
-            insertion.keyboardSetUnicodeString(stringLength: unicode.count, unicodeString: unicode)
-            insertion.setIntegerValueField(.eventSourceUserData, value: generatedTag)
-            events.append(insertion)
-        }
-        return events
+        return couldRead ? false : nil
     }
 }
 

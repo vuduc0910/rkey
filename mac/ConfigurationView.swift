@@ -5,6 +5,16 @@ struct ConfigurationView: View {
     var close: () -> Void
     @State private var sample = ""
 
+    private var versionLabel: String? {
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String else {
+            return nil
+        }
+        if let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String {
+            return "Phiên bản \(version) (build \(build))"
+        }
+        return "Phiên bản \(version)"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 15) {
             header
@@ -118,6 +128,9 @@ struct ConfigurationView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("RKEY").font(.title2.weight(.semibold))
                 Text("Bộ gõ tiếng Việt cho macOS").font(.subheadline).foregroundStyle(.secondary)
+                if let versionLabel {
+                    Text(versionLabel).font(.caption).foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if keyboard.listening {

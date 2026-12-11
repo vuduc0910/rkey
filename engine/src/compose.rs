@@ -125,17 +125,23 @@ fn tone_position(word: &[Letter], modern: bool) -> Option<usize> {
     Some(start + index)
 }
 
-fn apply_shape(word: &mut [Letter], indices: &[usize], shape: Shape) -> bool {
+enum ShapeChange {
+    Unchanged,
+    Applied,
+    Cancelled,
+}
+
+fn apply_shape(word: &mut [Letter], indices: &[usize], shape: Shape) -> ShapeChange {
     if indices.iter().all(|&index| word[index].shape == shape) {
         for &index in indices {
             word[index].shape = Shape::Plain;
         }
-        false
+        ShapeChange::Cancelled
     } else {
         for &index in indices {
             word[index].shape = shape;
         }
-        true
+        ShapeChange::Applied
     }
 }
 
@@ -149,11 +155,11 @@ fn tone_key(method: Method, key: u8) -> Option<usize> {
         .map(|index| index + 1)
 }
 
-fn shape_key(word: &mut Vec<Letter>, method: Method, key: u8) -> bool {
+fn shape_key(word: &mut Vec<Letter>, method: Method, key: u8) -> ShapeChange {
     let lower = key.to_ascii_lowercase();
     if word.first().is_some_and(|letter| letter.base == b'd')
         && (matches!(method, Method::Vni) && lower == b'9'
-            || !matches!(method, Method::Vni) && lower == b'd' && word.len() == 1)
+            || !matches!(method, Method::Vni) && lower == b'd')
     {
         return apply_shape(word, &[0], Shape::Stroke);
     }
@@ -170,7 +176,7 @@ fn shape_key(word: &mut Vec<Letter>, method: Method, key: u8) -> bool {
                 let mut letter = Letter::new(if key.is_ascii_uppercase() { b'U' } else { b'u' });
                 letter.shape = Shape::Horn;
                 word.push(letter);
-                return true;
+                return ShapeChange::Applied;
             }
             if vowels.last().is_some_and(|letter| letter.base == b'a')
                 && !matches!(vowels, [u, a] if u.base == b'u' && a.base == b'a')
@@ -180,7 +186,7 @@ fn shape_key(word: &mut Vec<Letter>, method: Method, key: u8) -> bool {
                 Shape::Horn
             }
         }
-        _ => return false,
+        _ => return ShapeChange::Unchanged,
     };
 
     if shape == Shape::Horn
@@ -190,57 +196,93 @@ fn shape_key(word: &mut Vec<Letter>, method: Method, key: u8) -> bool {
     {
         return apply_shape(word, &[start + index, start + index + 1], Shape::Horn);
     }
+    let vowel_end = positions.end;
     let target = positions.rev().find(|&index| {
         let base = word[index].base;
         match (method, shape) {
             (Method::Vni, Shape::Circumflex) => matches!(base, b'a' | b'e' | b'o'),
-            (_, Shape::Circumflex) => base == lower && index + 1 == word.len(),
+            (_, Shape::Circumflex) => base == lower && valid_coda(&word[vowel_end..]),
             (_, Shape::Horn) => matches!(base, b'u' | b'o'),
             (_, Shape::Breve) => base == b'a',
             _ => false,
         }
     });
-    target.is_some_and(|index| apply_shape(word, &[index], shape))
-}
-
-fn known_english(raw: &str) -> bool {
-    // A small, locally maintained list. English mode is the exact passthrough.
-    matches!(
-        raw.to_ascii_lowercase().as_str(),
-        "address"
-            | "application"
-            | "code"
-            | "config"
-            | "default"
-            | "download"
-            | "hello"
-            | "keyboard"
-            | "master"
-            | "passkey"
-            | "password"
-            | "permission"
-            | "rust"
-            | "settings"
-            | "shift"
-            | "systems"
-            | "terminal"
-            | "test"
-            | "unicode"
-            | "version"
-            | "world"
-    )
-}
-
-fn vietnamese_edges(word: &[Letter]) -> bool {
-    let range = nucleus(word);
-    if range.is_empty() {
-        return false;
+    let Some(index) = target else {
+        return ShapeChange::Unchanged;
+    };
+    if shape == Shape::Circumflex && !matches!(method, Method::Vni) && index + 1 < vowel_end {
+        let previous = word[index].shape;
+        let applied = apply_shape(word, &[index], shape);
+        if !valid_nucleus(&word[start..vowel_end]) {
+            word[index].shape = previous;
+            return ShapeChange::Unchanged;
+        }
+        return applied;
     }
-    let onset: Vec<_> = word[..range.start]
+    apply_shape(word, &[index], shape)
+}
+
+fn keep_english(raw: &str, committed: bool) -> bool {
+    // Delay ambiguous prefixes (ver → vẻ, ex → ẽ) until the word
+    // diverges or is committed. Avoid asking the editor to undo a mark.
+    const WORDS: &[&str] = &[
+        "address",
+        "application",
+        "code",
+        "config",
+        "default",
+        "download",
+        "expo",
+        "export",
+        "exports",
+        "expose",
+        "express",
+        "expression",
+        "hello",
+        "ins",
+        "insert",
+        "inspect",
+        "install",
+        "installer",
+        "installing",
+        "instance",
+        "instant",
+        "instead",
+        "instruction",
+        "instrument",
+        "keyboard",
+        "librarian",
+        "libraries",
+        "library",
+        "master",
+        "passkey",
+        "password",
+        "permission",
+        "push",
+        "pushed",
+        "pushes",
+        "pushing",
+        "rust",
+        "server",
+        "settings",
+        "shift",
+        "systems",
+        "terminal",
+        "test",
+        "unicode",
+        "version",
+        "versioning",
+        "versions",
+        "world",
+    ];
+    let lower = raw.to_ascii_lowercase();
+    WORDS
         .iter()
-        .map(|letter| letter.base)
-        .collect();
-    let coda: Vec<_> = word[range.end..].iter().map(|letter| letter.base).collect();
+        .any(|word| *word == lower || (!committed && !lower.is_empty() && word.starts_with(&lower)))
+}
+
+fn valid_onset(letters: &[Letter]) -> bool {
+    let onset: Vec<_> = letters.iter().map(|letter| letter.base).collect();
     matches!(
         onset.as_slice(),
         b"" | b"b"
@@ -270,10 +312,100 @@ fn vietnamese_edges(word: &[Letter]) -> bool {
             | b"tr"
             | b"v"
             | b"x"
-    ) && matches!(
+    )
+}
+
+fn valid_coda(letters: &[Letter]) -> bool {
+    let coda: Vec<_> = letters.iter().map(|letter| letter.base).collect();
+    matches!(
         coda.as_slice(),
         b"" | b"c" | b"ch" | b"m" | b"n" | b"ng" | b"nh" | b"p" | b"t"
     )
+}
+
+fn valid_nucleus(letters: &[Letter]) -> bool {
+    if letters.len() == 1 {
+        return true;
+    }
+    let spelling: String = letters
+        .iter()
+        .map(|letter| {
+            Letter {
+                uppercase: false,
+                ..*letter
+            }
+            .render(0)
+        })
+        .collect();
+    matches!(
+        spelling.as_str(),
+        "ai" | "ao"
+            | "au"
+            | "ay"
+            | "âu"
+            | "ây"
+            | "eo"
+            | "êu"
+            | "ia"
+            | "iê"
+            | "iu"
+            | "oa"
+            | "oai"
+            | "oao"
+            | "oay"
+            | "oă"
+            | "oe"
+            | "oeo"
+            | "oi"
+            | "ôi"
+            | "ơi"
+            | "ua"
+            | "uâ"
+            | "uây"
+            | "uê"
+            | "ui"
+            | "uô"
+            | "uôi"
+            | "uy"
+            | "uya"
+            | "uyê"
+            | "uyu"
+            | "ưa"
+            | "ưi"
+            | "ươ"
+            | "ươi"
+            | "ươu"
+            | "ưu"
+            | "yê"
+            | "yêu"
+            | "iêu"
+    )
+}
+
+fn can_be_vietnamese(word: &[Letter], vowels: std::ops::Range<usize>, tone: usize) -> bool {
+    let coda = &word[vowels.end..];
+    let checked_coda = coda
+        .first()
+        .is_some_and(|letter| matches!(letter.base, b'c' | b'p' | b't'));
+    valid_onset(&word[..vowels.start])
+        && valid_nucleus(&word[vowels])
+        && valid_coda(coda)
+        && (!checked_coda || matches!(tone, 0 | 1 | 5))
+}
+
+fn complete_horn_pair(word: &mut [Letter]) {
+    let vowels = nucleus(word);
+    for index in vowels.start..vowels.end.saturating_sub(1) {
+        let first = word[index];
+        let second = &mut word[index + 1];
+        if first.base == b'u'
+            && first.shape == Shape::Horn
+            && second.base == b'o'
+            && second.shape == Shape::Plain
+        {
+            second.shape = Shape::Horn;
+        }
+    }
 }
 
 pub(crate) fn compose(
@@ -283,27 +415,51 @@ pub(crate) fn compose(
     restore: bool,
     committed: bool,
 ) -> String {
-    if restore && known_english(raw) {
+    if restore && keep_english(raw, committed) {
         return raw.to_owned();
     }
-    if matches!(method, Method::Telex) && raw.eq_ignore_ascii_case("ww") {
-        return raw[..1].to_owned();
+    if matches!(method, Method::Telex)
+        && raw
+            .get(..2)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("ww"))
+    {
+        return format!("{}{}", &raw[..1], &raw[2..]);
     }
-    let mut word = Vec::with_capacity(raw.len());
+    let mut word: Vec<Letter> = Vec::with_capacity(raw.len());
     let mut tone = 0;
-    let mut cancelled_tone = false;
-    for key in raw.bytes() {
+    let mut escaped = false;
+    let mut keys = raw.bytes().peekable();
+    while let Some(key) = keys.next() {
         let lower = key.to_ascii_lowercase();
+        // Repeating a mark escapes the rest of this word. Keep following
+        // keys literal so English recovery cannot reinsert the cancelled key.
+        if escaped {
+            word.push(Letter::new(key));
+            continue;
+        }
+        // After the "gi" onset, accept w immediately before o as well as
+        // after it. The i is part of the onset and cannot take a horn.
+        if !matches!(method, Method::Vni)
+            && lower == b'w'
+            && matches!(word.as_slice(), [g, i] if g.base == b'g' && i.base == b'i')
+            && let Some(o) = keys.next_if(|key| key.eq_ignore_ascii_case(&b'o'))
+        {
+            let mut vowel = Letter::new(o);
+            vowel.shape = Shape::Horn;
+            word.push(vowel);
+            continue;
+        }
+        let vowels = nucleus(&word);
         if let Some(next) = tone_key(method, lower)
-            && !nucleus(&word).is_empty()
+            && !vowels.is_empty()
+            && (!restore || valid_coda(&word[vowels.end..]))
         {
             if tone != next {
                 tone = next;
-                cancelled_tone = false;
                 continue;
             }
             tone = 0;
-            cancelled_tone = true;
+            escaped = true;
         } else if lower
             == if matches!(method, Method::Vni) {
                 b'0'
@@ -317,13 +473,26 @@ pub(crate) fn compose(
                 letter.shape = Shape::Plain;
             }
             continue;
-        } else if shape_key(&mut word, method, key) {
-            continue;
+        } else {
+            match shape_key(&mut word, method, key) {
+                ShapeChange::Applied => continue,
+                ShapeChange::Cancelled => escaped = true,
+                ShapeChange::Unchanged => {}
+            }
         }
         word.push(Letter::new(key));
     }
 
-    if restore && committed && !cancelled_tone && !vietnamese_edges(&word) {
+    complete_horn_pair(&mut word);
+    let vowels = nucleus(&word);
+    if restore
+        && !escaped
+        && (if vowels.is_empty() {
+            committed
+        } else {
+            !can_be_vietnamese(&word, vowels, tone)
+        })
+    {
         return raw.to_owned();
     }
     let position = tone_position(&word, modern);
